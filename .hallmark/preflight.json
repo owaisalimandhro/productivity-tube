@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "product": "Productivity Tube",
+  "shape": "app screen",
+  "genre": "atmospheric",
+  "theme": "Lumen (by request)",
+  "job": "browse playlists, open a lesson, and keep watching with progress saved",
+  "sources": [
+    { "file": "app.py", "line": 15, "signal": "FastAPI application" },
+    { "file": "app.py", "line": 202, "signal": "playlist library data" },
+    { "file": "app.py", "line": 211, "signal": "playlist detail data" },
+    { "file": "app.py", "line": 17, "signal": "static asset serving" },
+    { "file": "app.py", "line": 235, "signal": "playlist rename endpoint" },
+    { "file": "app.py", "line": 243, "signal": "playlist deletion endpoint" },
+    { "file": "app.py", "line": 324, "signal": "lesson link removal endpoint" },
+    { "file": "static/index.html", "line": 146, "signal": "playlist grid and actions" },
+    { "file": "static/index.html", "line": 163, "signal": "playlist detail and lessons" },
+    { "file": "static/index.html", "line": 184, "signal": "lesson link editing" },
+    { "file": "static/index.html", "line": 250, "signal": "video playback" },
+    { "file": "static/index.html", "line": 272, "signal": "progress persistence" },
+    { "file": "static/app.css", "line": 1, "signal": "Lumen app styling and Hallmark stamp" },
+    { "file": "static/tokens.css", "line": 12, "signal": "Lumen color tokens" }
+  ],
+  "material": {
+    "real": [
+      "Productivity Tube name and existing authentication, playlist, lesson, playback, and progress flows",
+      "The existing YouTube-backed playlist covers and lesson thumbnails"
+    ],
+    "pictures": [
+      "The product interface itself, captured locally in browser",
+      "Existing YouTube thumbnails in playlist and lesson slots"
+    ],
+    "absent": [
+      "Customer logos, testimonials, marketing metrics, and stock photography"
+    ]
+  },
+  "preserve": [
+    "Authentication and library behavior",
+    "Playlist grid and on-demand playlist detail loading",
+    "Background course-building status and progress saving",
+    "Videos and progress remain available to other playlists"
+  ],
+  "introduce": [
+    "Lumen visual system across authentication, library, playlist, and watching states",
+    "Responsive layout, day palette, focus and disabled states",
+    "Static-file routing anchored to the application directory",
+    "Playlist renaming and deletion, and per-lesson YouTube link editing"
+  ]
+}

@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Turn long YouTube videos into lessons and track your progress.">
+  <meta name="color-scheme" content="dark light">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400&family=Geist:wght@350..500&family=Instrument+Serif&display=swap" rel="stylesheet">
+  <link href="/static/app.css" rel="stylesheet">
+  <title>Productivity Tube</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a id="home" class="wordmark" href="#" aria-label="Productivity Tube home">productivity tube</a>
+      <button id="out" class="button button-secondary" type="button" hidden>log out</button>
+    </div>
+  </header>
+  <main class="container app-main">
+    <p id="msg" class="readout" role="status" aria-live="polite"></p>
+    <section id="auth" class="auth-panel" aria-labelledby="auth-title">
+      <h1 id="auth-title">log in or create an account</h1>
+      <div class="auth-fields">
+        <div class="field">
+          <label for="name">name</label>
+          <input id="name" name="username" autocomplete="username" minlength="3" required>
+        </div>
+        <div class="field">
+          <label for="pw">password</label>
+          <input id="pw" name="password" type="password" autocomplete="current-password" minlength="6" required>
+        </div>
+      </div>
+      <div class="auth-actions">
+        <button id="login" class="button button-primary" type="button">log in</button>
+        <button id="register" class="button button-secondary" type="button">create account</button>
+      </div>
+      <noscript><p class="form-note">JavaScript is required to sign in and use your library.</p></noscript>
+    </section>
+    <section id="app" hidden>
+      <div id="create-playlist" class="create-playlist">
+        <div class="field">
+          <label for="pl">playlist name</label>
+          <input id="pl" name="playlist-name" autocomplete="off">
+        </div>
+        <button id="addpl" class="button button-primary" type="button">create playlist</button>
+      </div>
+      <section id="watch" class="watch-panel" hidden aria-labelledby="now">
+        <h2 id="now"></h2>
+        <div id="player"></div>
+        <p id="about"></p>
+      </section>
+      <div id="list"></div>
+    </section>
+  </main>
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script>
+    const $=id=>document.getElementById(id);
+    const el=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text||"";if(cls)e.className=cls;if(tag==="button")e.type="button";return e};
+    let player,current,last;
+    function setMessage(text,state=""){
+      const node=$("msg");node.textContent=text;
+      if(state)node.dataset.state=state;else delete node.dataset.state;
+    }
+    async function api(path,body,options={}){
+      const request=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)};
+      if(options.method)request.method=options.method;
+      if(options.keepalive)request.keepalive=true;
+      const r=await fetch("/api/"+path,request);
+      const d=await r.json().catch(()=>null);
+      if(r.status===401&&path==="library"){show(false);return null}
+      if(!r.ok){setMessage((d&&typeof d.detail==="string")?d.detail:"Something went wrong.","error");throw Error()}
+      return d;
+    }
+    function show(inside){$("auth").hidden=inside;$("app").hidden=!inside;$("out").hidden=!inside}
+    let libraryData=null,routeVersion=0;
+    async function buildCourseForPlaylist(pid,url){
+      const result=await api(`playlists/${pid}/courses`,{url});
+      if(result.status==="ready")return result;
+      let job;
+      do{
+        setMessage(job&&job.status==="running"?"Fetching captions and preparing lessons...":"Course build queued...","loading");
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        job=await api(`course-jobs/${result.job_id}`);
+      }while(job.status==="queued"||job.status==="running");
+      if(job.status!=="ready"){
+        const message=job.error||"Course building failed. Please try again.";
+        setMessage(message,"error");throw Error(message);
+      }
+      return result;
+    }
+    async function deletePlaylist(p,button){
+      if(!confirm(`Delete "${p.name}" from your playlists? Videos used elsewhere will remain.`))return;
+      button.disabled=true;
+      try{
+        await api(`playlists/${p.id}`,undefined,{method:"DELETE"});
+        if(location.hash===`#playlist/${p.id}`)location.hash="";
+        setMessage("Playlist deleted.","success");await load();
+      }catch(e){if(!$("msg").textContent)setMessage("Could not delete this playlist.","error")}
+      finally{button.disabled=false}
+    }
+    function playlistActions(p){
+      const actions=el("div","","playlist-actions");
+      const edit=el("button","edit playlist","button button-secondary button-small");
+      const remove=el("button","delete","button button-secondary button-small button-danger");
+      edit.setAttribute("aria-label",`Edit playlist ${p.name}`);
+      edit.setAttribute("aria-expanded","false");
+      remove.setAttribute("aria-label",`Delete playlist ${p.name}`);
+      const form=el("form","","playlist-edit-form"),field=el("div","","field");
+      const label=el("label","playlist name"),input=el("input");
+      input.id=`playlist-name-${p.id}`;input.name="playlist-name";input.autocomplete="off";input.required=true;input.value=p.name;
+      label.htmlFor=input.id;field.append(label,input);
+      const buttons=el("div","","playlist-edit-actions");
+      const save=el("button","save name","button button-primary button-small");save.type="submit";
+      const cancel=el("button","cancel","button button-secondary button-small");
+      buttons.append(save,cancel);form.hidden=true;form.append(field,buttons);
+      edit.onclick=()=>{form.hidden=!form.hidden;edit.setAttribute("aria-expanded",String(!form.hidden));if(!form.hidden)input.focus()};
+      cancel.onclick=()=>{form.hidden=true;edit.setAttribute("aria-expanded","false");edit.focus()};
+      form.onsubmit=async event=>{
+        event.preventDefault();save.disabled=true;
+        try{
+          await api(`playlists/${p.id}`,{name:input.value},{method:"PATCH"});
+          setMessage("Playlist name updated.","success");await load();
+        }catch(e){if(!$("msg").textContent)setMessage("Could not update this playlist.","error")}
+        finally{save.disabled=false}
+      };
+      remove.onclick=()=>deletePlaylist(p,remove);
+      actions.append(edit,remove,form);return actions;
+    }
+    function thumbnail(videoId,alt,cls="",priority=false){
+      const frame=el("div","","video-thumbnail"+(cls?" "+cls:""));
+      if(!videoId){frame.append(el("span","Add a video to create a cover","thumbnail-fallback"));return frame}
+      const img=document.createElement("img");
+      img.src=`https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`;
+      img.alt=alt;img.width=480;img.height=360;img.loading=priority?"eager":"lazy";
+      if(priority)img.fetchPriority="high";
+      img.onerror=()=>{img.hidden=true;frame.append(el("span","Thumbnail unavailable","thumbnail-fallback"))};
+      frame.append(img);return frame;
+    }
+    function hideWatch(){
+      save();
+      if(player&&player.pauseVideo)player.pauseVideo();
+      $("watch").hidden=true;
+    }
+    function renderLibrary(){
+      $("create-playlist").hidden=false;
+      hideWatch();$("list").replaceChildren();
+      const title=el("h1","your playlists","view-title");
+      if(!libraryData.length){$("list").append(title,el("p","Create a playlist to get started."));return}
+      const grid=el("div","","playlist-grid");
+      libraryData.forEach((p,index)=>{
+        const card=el("article","","playlist-card"),open=document.createElement("a");
+        open.href=`#playlist/${p.id}`;open.className="playlist-card-link";
+        open.setAttribute("aria-label",`${p.name}, ${p.video_count} ${p.video_count===1?"video":"videos"}`);
+        const cover=thumbnail(p.cover_video_id,"","playlist-cover",index===0);
+        if(p.video_count)cover.append(el("span",`${p.video_count} video${p.video_count===1?"":"s"}`,"playlist-count"));
+        open.append(cover,el("span",p.name,"playlist-name"));
+        card.append(open,playlistActions(p));grid.append(card);
+      });
+      $("list").append(title,grid);
+    }
+    function renderPlaylist(p){
+      $("create-playlist").hidden=true;
+      if(current&&!p.courses.some(c=>c.id===current.vid))hideWatch();
+      const page=el("section","","playlist-page"),head=el("div","","playlist-page-head");
+      const back=el("a","back to playlists","button button-secondary playlist-back");back.href="#";
+      head.append(back,el("h1",p.name,"view-title"),playlistActions(p));page.append(head);
+      const row=el("div","","add-video-row"),field=el("div","","field"),input=el("input"),btn=el("button","add video","button button-primary");
+      const label=el("label","YouTube video link");label.htmlFor="video-url";
+      input.id="video-url";input.name="video-url";input.type="url";input.autocomplete="url";input.required=true;
+      field.append(label,input);row.append(field,btn);page.append(row);
+      btn.onclick=async()=>{btn.disabled=true;btn.textContent="building...";setMessage("Starting course build...","loading");
+        try{
+          await buildCourseForPlaylist(p.id,input.value);
+          setMessage("");await load();
+        }catch(e){if(!$("msg").textContent)setMessage("Could not connect to the server.","error")}
+        finally{btn.disabled=false;btn.textContent="add video"}};
+      if(!p.courses.length)page.append(el("p","No videos in this playlist. Add a YouTube video above to create the first lesson.","empty-note"));
+      p.courses.forEach((c,index)=>{
+        const done=c.parts.filter(x=>x.done).length,course=el("section","","course-card"),header=el("div","","course-header");
+        const heading=el("div","","course-heading"),title=el("h2",`${c.title} (${done} of ${c.parts.length} done)`,"course-title");
+        const editLink=el("button","edit link","button button-secondary button-small");
+        editLink.setAttribute("aria-label",`Edit YouTube link for ${c.title}`);
+        const linkForm=el("form","","course-link-form"),linkField=el("div","","field"),linkLabel=el("label","YouTube video link"),linkInput=el("input");
+        linkInput.id=`video-link-${p.id}-${index}`;linkInput.name="video-link";linkInput.type="url";
+        linkInput.autocomplete="url";linkInput.required=true;linkInput.value=`https://www.youtube.com/watch?v=${c.id}`;
+        linkLabel.htmlFor=linkInput.id;linkField.append(linkLabel,linkInput);
+        const linkButtons=el("div","","course-link-actions");
+        const saveLink=el("button","save link","button button-primary button-small");saveLink.type="submit";
+        const cancelLink=el("button","cancel","button button-secondary button-small");
+        linkButtons.append(saveLink,cancelLink);linkForm.hidden=true;linkForm.append(linkField,linkButtons);
+        editLink.setAttribute("aria-expanded","false");
+        editLink.onclick=()=>{linkForm.hidden=!linkForm.hidden;editLink.setAttribute("aria-expanded",String(!linkForm.hidden));if(!linkForm.hidden)linkInput.focus()};
+        cancelLink.onclick=()=>{linkForm.hidden=true;editLink.setAttribute("aria-expanded","false");editLink.focus()};
+        linkForm.onsubmit=async event=>{
+          event.preventDefault();
+          if(!linkInput.reportValidity())return;
+          saveLink.disabled=true;setMessage("Updating video link...","loading");
+          try{
+            const result=await buildCourseForPlaylist(p.id,linkInput.value);
+            if(result.video_id!==c.id)await api(`playlists/${p.id}/courses/${encodeURIComponent(c.id)}`,undefined,{method:"DELETE"});
+            setMessage(result.video_id===c.id?"This is already the current video link.":"Video link updated.","success");
+            await load();
+          }catch(e){if(!$("msg").textContent)setMessage("Could not update this video link.","error")}
+          finally{saveLink.disabled=false}
+        };
+        heading.append(title,editLink);
+        header.append(thumbnail(c.id,c.title,"course-thumbnail",index===0),heading);
+        course.append(header,linkForm);
+        c.parts.forEach((x,i)=>{
+          const part=el("button","","part"+(x.done?" done":""));
+          const pct=Math.min(100,Math.round(100*x.watched/(x.end-x.start)));
+          part.append(el("span",`${i+1}. ${x.title}`),el("span",x.done?"Done":`${Math.round((x.end-x.start)/60)} min, ${pct}%`,"readout"));
+          part.onclick=()=>play(c.id,i,x);course.append(part);
+        });
+        page.append(course);
+      });
+      $("list").replaceChildren(page);
+    }
+    function playlistSkeleton(){
+      const skeleton=el("div","","playlist-skeleton");skeleton.setAttribute("aria-hidden","true");
+      for(let i=0;i<3;i++){const row=el("div","","skeleton-row");row.append(el("span","","skeleton-thumb"),el("span","","skeleton-copy"));skeleton.append(row)}
+      return skeleton;
+    }
+    async function renderRoute(){
+      const match=location.hash.match(/^#playlist\/(\d+)$/);
+      if(!match){routeVersion++;renderLibrary();return}
+      const version=++routeVersion;
+      $("create-playlist").hidden=true;$("list").replaceChildren(playlistSkeleton());
+      setMessage("Loading playlist...","loading");
+      try{
+        const p=await api(`playlists/${match[1]}`);
+        if(version===routeVersion){renderPlaylist(p);if($("msg").dataset.state==="loading")setMessage("")}
+      }catch(e){
+        if(version===routeVersion){
+          const back=el("a","all playlists","playlist-back");back.href="#";
+          $("list").replaceChildren(back,el("p","Could not load this playlist.","error-note"));
+          setMessage("The playlist could not be loaded. Return to your library and try again.","error");
+        }
+      }
+    }
+    async function load(){
+      try{
+        const lib=await api("library");if(!lib)return;
+        show(true);libraryData=lib;await renderRoute();
+      }catch(e){if(!$("msg").textContent)setMessage("Could not load your library. Try again.","error")}
+    }
+    addEventListener("hashchange",()=>{if(libraryData!==null)renderRoute()});
+    function play(vid,i,x){
+      if(!window.YT||!YT.Player){setMessage("The YouTube player is still loading.","loading");return}
+      save();$("watch").hidden=false;$("now").textContent=x.title;$("about").textContent=x.summary;
+      current={vid,i};last=null;setMessage("");
+      const startSeconds=x.position<x.end-5?x.position:x.start;
+      const opts={videoId:vid,startSeconds,endSeconds:x.end};
+      if(player&&player.loadVideoById)player.loadVideoById(opts);
+      else if(!player)player=new YT.Player("player",{videoId:vid,playerVars:{start:Math.floor(startSeconds),end:x.end},
+        events:{onStateChange:e=>{if(e.data!==1)save()}}});
+      scrollTo(0,0);
+    }
+    const pending=new Map(),saving=new Set();
+    const partKey=c=>`${c.vid}:${c.i}`;
+    setInterval(()=>{
+      if(!player||!player.getPlayerState||player.getPlayerState()!==1){last=null;return}
+      const t=player.getCurrentTime();
+      if(last!==null&&t>last&&t-last<3&&current){
+        const key=partKey(current);pending.set(key,(pending.get(key)||0)+t-last);
+      }
+      last=t;
+      if(current&&(pending.get(partKey(current))||0)>=10)save();
+    },1000);
+    function save(keepalive=false){
+      if(!current||!player||!player.getCurrentTime)return;
+      writeProgress({...current,position:player.getCurrentTime()},keepalive);
+    }
+    function writeProgress(snapshot,keepalive=false,attempt=0){
+      const key=partKey(snapshot);
+      if(saving.has(key)){
+        if(keepalive)api("progress",{video_id:snapshot.vid,part:snapshot.i,position:snapshot.position,played:0},{keepalive:true}).catch(()=>{});
+        return;
+      }
+      const played=Math.min(pending.get(key)||0,30);
+      let succeeded=false;saving.add(key);
+      api("progress",{video_id:snapshot.vid,part:snapshot.i,position:snapshot.position,played},{keepalive})
+        .then(()=>{
+          const remaining=Math.max(0,(pending.get(key)||0)-played);
+          if(remaining)pending.set(key,remaining);else pending.delete(key);
+          succeeded=true;
+        })
+        .catch(()=>{
+          if(!$("msg").textContent)setMessage("Progress could not be saved yet; it will retry.","error");
+          if(attempt<4)setTimeout(()=>writeProgress(snapshot,false,attempt+1),5000);
+        })
+        .finally(()=>{
+          saving.delete(key);
+          if(succeeded&&current&&partKey(current)===key&&(pending.get(key)||0)>=10)save();
+        });
+    }
+    addEventListener("pagehide",()=>save(true));
+    for(const action of ["login","register"]){
+      $(action).onclick=async()=>{
+        const button=$(action);button.disabled=true;setMessage(action==="login"?"Signing in...":"Creating your account...","loading");
+        try{
+          await api(action,{name:$("name").value,password:$("pw").value});
+          $("pw").value="";setMessage("");await load();
+        }catch(e){}finally{button.disabled=false}
+      };
+    }
+    $("out").onclick=async()=>{save();try{await api("logout",{});location.reload()}catch(e){}};
+    $("addpl").onclick=async()=>{
+      const button=$("addpl");button.disabled=true;
+      try{await api("playlists",{name:$("pl").value});$("pl").value="";setMessage("");await load()}
+      catch(e){}finally{button.disabled=false}
+    };
+    load();
+  </script>
+</body>
+</html>

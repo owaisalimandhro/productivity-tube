@@ -1,0 +1,31 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "Lumen",
+  "axes": [
+   "dark",
+   "roman-serif",
+   "warm"
+  ],
+  "hero": "sign-in panel",
+  "nav": "compact wordmark bar",
+  "footer": "none (product workspace)",
+  "imagery": "existing playlist and lesson thumbnails",
+  "photos": [],
+  "entry": "Productivity Tube app redesign",
+  "fingerprint": "productivity-tube-lumen-v1",
+  "sections": [
+   "sign-in",
+   "library",
+   "playlist detail",
+   "watching"
+  ],
+  "signature": "playlist covers open into lesson queue",
+  "waived": [],
+  "prompt": "Use the Lumen style from Hallmark for all pages.",
+  "date": "2026-12-27"
+ }
+]
